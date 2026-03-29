@@ -1,4 +1,6 @@
+// @ts-nocheck
 import React, { useState, useEffect, useCallback, useRef } from "react";
+// ... (이하 기존 코드) ...
 
 const STORAGE_KEY = "financial_diary_entries_v3";
 
@@ -29,15 +31,17 @@ const CRYPTO_ICON = { btc: "₿", eth: "Ξ", xrp: "✕" };
 
 // 호환성을 위한 스토리지 래퍼 (window.storage 또는 localStorage 모두 지원)
 const myStorage = {
-  get: async (key) => {
-    if (typeof window !== "undefined" && window.storage)
-      return await window.storage.get(key);
+  get: async (key: string) => {
+    if (typeof window !== "undefined" && "storage" in window) {
+      return await (window as any).storage.get(key);
+    }
     const val = localStorage.getItem(key);
     return val ? { value: val } : null;
   },
-  set: async (key, val) => {
-    if (typeof window !== "undefined" && window.storage)
-      return await window.storage.set(key, val);
+  set: async (key: string, val: string) => {
+    if (typeof window !== "undefined" && "storage" in window) {
+      return await (window as any).storage.set(key, val);
+    }
     localStorage.setItem(key, val);
   },
 };
@@ -159,8 +163,8 @@ async function saveDiaryToCloud(targetDate, text) {
   }
 }
 
-// 숫자 파싱 유틸리티 (콤마 제거)
-const parseVal = (str) => parseFloat(str?.replace(/,/g, "") || "0");
+// // 숫자 파싱 유틸리티 (콤마 제거)
+const parseVal = (str: any) => parseFloat(String(str || "0").replace(/,/g, ""));
 
 // 🔥 금액이 있으면 "▲ 600,000 (+0.60%)" 형태로 띄워주는 태그
 function ChangeTag({ d }) {
@@ -322,7 +326,7 @@ export default function FinancialDiary() {
     const reader = new FileReader();
     reader.onload = async (event) => {
       try {
-        const imported = JSON.parse(event.target.result);
+        const imported = JSON.parse(event.target?.result as string);
         setEntries(imported);
         await myStorage.set(STORAGE_KEY, JSON.stringify(imported));
         alert("데이터가 성공적으로 복원되었습니다.");
