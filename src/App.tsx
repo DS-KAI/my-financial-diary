@@ -124,43 +124,55 @@ async function fetchAllData() {
   };
 }
 
-// ☁️ 통신병 1: 클라우드 금고에서 해당 날짜의 일기 꺼내오기
-async function loadDiaryFromCloud(targetDate) {
+// ☁️ 통신병 1: 클라우드에서 '모든 날짜'의 일기와 금융 데이터를 싹 쓸어오기
+async function loadAllHistoryFromCloud() {
   const url =
-    "https://urtdiqconxepkzyixrzd.supabase.co/rest/v1/diary_data?date=eq." +
-    targetDate +
-    "&select=note";
+    "https://urtdiqconxepkzyixrzd.supabase.co/rest/v1/financial_history?select=*";
   const key = "sb_publishable_xxEXTG8ueO8VZpRFVbAEXg_EcFKoZNd";
   const res = await fetch(url, {
     headers: { apikey: key, Authorization: `Bearer ${key}` },
   });
   const data = await res.json();
-  return data.length > 0 ? data[0].note : ""; // 일기가 있으면 가져오고, 없으면 빈칸 반환
+
+  // 가져온 데이터를 우리 앱이 읽기 편하게(entries 형태) 정리해 줍니다.
+  const historyObj = {};
+  data.forEach((item) => {
+    historyObj[item.date] = {
+      date: item.date,
+      memo: item.memo || "",
+      mktData: item.mkt_data,
+      savedAt: item.created_at,
+    };
+  });
+  return historyObj;
 }
 
-// ☁️ 통신병 2: 클라우드 금고에 새로운 일기 안전하게 보관하기
-async function saveDiaryToCloud(targetDate, text) {
-  const url = "https://urtdiqconxepkzyixrzd.supabase.co/rest/v1/diary_data";
+// ☁️ 통신병 2: 클라우드에 '오늘의 일기 + 금융 데이터' 통째로 영구 저장하기
+async function saveHistoryToCloud(targetDate, text, marketData) {
+  const url =
+    "https://urtdiqconxepkzyixrzd.supabase.co/rest/v1/financial_history";
   const key = "sb_publishable_xxEXTG8ueO8VZpRFVbAEXg_EcFKoZNd";
 
-  // 1. 기존에 쓴 일기가 있다면 덮어쓰기 위해 먼저 지워줍니다.
+  // 1. 기존 오늘 데이터 지우기 (덮어쓰기 위해)
   await fetch(url + "?date=eq." + targetDate, {
     method: "DELETE",
     headers: { apikey: key, Authorization: `Bearer ${key}` },
   });
 
-  // 2. 글씨가 한 글자라도 있으면 새 일기를 금고에 넣습니다.
-  if (text.trim() !== "") {
-    await fetch(url, {
-      method: "POST",
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ date: targetDate, note: text }),
-    });
-  }
+  // 2. 새 데이터 통째로 넣기
+  await fetch(url, {
+    method: "POST",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      date: targetDate,
+      memo: text,
+      mkt_data: marketData,
+    }),
+  });
 }
 
 // // 숫자 파싱 유틸리티 (콤마 제거)
@@ -242,22 +254,19 @@ export default function FinancialDiary() {
   const [statTarget, setStatTarget] = useState("kospi");
   const fileInputRef = useRef(null);
 
-  // ☁️ [교체할 부분 1] 앱을 켜거나 날짜가 바뀔 때 데이터 불러오기
+  // ☁️ [교체할 부분 1] 앱을 켤 때 모든 과거 기록을 클라우드에서 동기화!
   useEffect(() => {
     (async () => {
       try {
-        // 1. 차트와 과거 기록을 위해 로컬 데이터 세팅
-        const r = await myStorage.get(STORAGE_KEY);
-        if (r) {
-          const saved = JSON.parse(r.value);
-          setEntries(saved);
-        }
+        const cloudEntries = await loadAllHistoryFromCloud();
+        setEntries(cloudEntries); // 과거 기록 탭과 통계 차트 완벽 복구!
 
-        // 2. 🔥 가장 중요한 '오늘의 일기'는 클라우드 금고에서 안전하게 꺼내옵니다!
-        const cloudMemo = await loadDiaryFromCloud(today);
-        setMemo(cloudMemo);
+        // 오늘 날짜에 쓴 메모가 있다면 화면에 띄워주기
+        if (cloudEntries[today]) {
+          setMemo(cloudEntries[today].memo || "");
+        }
       } catch (e) {
-        console.error("데이터 불러오기 실패", e);
+        console.error("클라우드 데이터 불러오기 실패", e);
       }
     })();
   }, [today]);
@@ -278,27 +287,27 @@ export default function FinancialDiary() {
     }
   }, []);
 
-  // ☁️ [교체할 부분 2] 저장 버튼을 눌렀을 때 작동하는 함수
+  // ☁️ [교체할 부분 2] 일지 저장할 때 클라우드로 메모와 숫자 통째로 쏘기
   const save = useCallback(async () => {
     if (!mktData && !memo) return alert("저장할 데이터나 메모가 없습니다.");
 
-    // 1. 기존처럼 로컬에 임시 저장 (차트 및 통계 탭 유지 용도)
-    const entry = {
-      date: today,
-      memo,
-      mktData: mktData || entries[today]?.mktData,
-      savedAt: new Date().toISOString(),
-    };
-    const updated = { ...entries, [today]: entry };
-    setEntries(updated);
     try {
-      await myStorage.set(STORAGE_KEY, JSON.stringify(updated));
-    } catch {}
+      setStatus("fetching"); // 로딩 효과 시작
 
-    // 2. 🔥 클라우드 금고에 내 소중한 일기 영구 저장!
-    try {
-      setStatus("fetching"); // 로딩 효과
-      await saveDiaryToCloud(today, memo); // 통신병 출동!
+      // 1. 당장 내 화면에 보이는 데이터 업데이트
+      const currentMktData = mktData || entries[today]?.mktData;
+      const entry = {
+        date: today,
+        memo,
+        mktData: currentMktData,
+        savedAt: new Date().toISOString(),
+      };
+      const updated = { ...entries, [today]: entry };
+      setEntries(updated);
+
+      // 2. 🔥 클라우드 금고에 [메모 + 숫자 데이터] 한 번에 영구 저장!
+      await saveHistoryToCloud(today, memo, currentMktData);
+
       setStatus("saved");
     } catch (e) {
       alert("클라우드 저장에 실패했습니다.");
